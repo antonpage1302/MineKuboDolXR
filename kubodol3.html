@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Кубодол VR</title>
+<meta name="claude:search" content="Воксельная песочница для Google Cardboard: можно ходить, ломать и ставить блоки. Расстояние между глазами и сдвиг картинки задаются любым числом. Стереорежим, управление головой и касанием.">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#17324d;color:#fff4dc;font:16px system-ui,sans-serif}
+canvas{display:block;touch-action:none}
+#m{position:fixed;inset:0;overflow:auto;background:#17324d;padding:calc(20px + env(safe-area-inset-top,0px)) 20px calc(20px + env(safe-area-inset-bottom,0px))}
+main{max-width:440px;margin:auto}
+h1{font-size:40px;margin:0 0 8px;color:#ffc857}
+label{display:block;margin:16px 0 4px}
+.r{display:flex;gap:8px}
+input,button{font:inherit;min-height:44px;border:2px solid #ffc857;border-radius:4px;background:#0f2438;color:inherit;padding:0 12px}
+input{flex:1;min-width:0}
+#go{width:100%;margin-top:20px;background:#ffc857;color:#17324d;font-weight:700}
+#x{position:fixed;left:50%;transform:translateX(-50%);top:env(safe-area-inset-top,0px);min-height:32px;opacity:.6;display:none}
+</style>
+</head>
+<body>
+<div id="m"><main>
+<h1>Кубодол</h1>
+<p>Геймпад: левый стик ходить, правый поворот, A прыжок, RT копать, LT ставить, RB сменить блок, Y крафт.</p><p>Без геймпада: касание выполняет действие, удержание ведёт вперёд, касание при взгляде вниз меняет действие.</p><p>Дерево → доски (крафт) → 5 досок → кирка. Камень копается только киркой.</p>
+<label for="ipd">IPD, мм (любое число)</label>
+<div class="r"><button data-k="ipd" data-d="-1">−</button><input id="ipd" type="number" step="any" value="63"><button data-k="ipd" data-d="1">+</button></div>
+<label for="sh">Сдвиг картинок к центру, пикселей CSS</label>
+<div class="r"><button data-k="sh" data-d="-5">−</button><input id="sh" type="number" step="any" value="0"><button data-k="sh" data-d="5">+</button></div>
+<button id="go">Играть в VR</button>
+<button id="six" style="width:100%;margin-top:8px">Играть с 6DoF</button>
+<p>Без гироскопа: ведите пальцем, чтобы осмотреться. На клавиатуре: WASD.</p>
+</main></div>
+<button id="x">Настройки</button>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const $=i=>document.getElementById(i);
+for(const k of ['ipd','sh']){try{const v=localStorage.getItem(k);if(v!==null)$(k).value=v}catch(e){}}
+const num=k=>{const v=parseFloat($(k).value);return Number.isFinite(v)?v:(k=='ipd'?63:0)};
+document.querySelectorAll('[data-k]').forEach(b=>b.onclick=()=>$(b.dataset.k).value=num(b.dataset.k)+ +b.dataset.d);
+
+const R=new THREE.WebGLRenderer();R.setPixelRatio(Math.min(devicePixelRatio,2));document.body.prepend(R.domElement);
+const S=new THREE.Scene();S.background=new THREE.Color(0x9bd7e8);S.fog=new THREE.Fog(0x9bd7e8,14,34);
+S.add(new THREE.HemisphereLight(0xffffff,0x557066,1));
+const N=40,H=16,W=new Uint8Array(N*N*H);
+const id=(x,y,z)=>x+N*(z+N*y);
+const get=(x,y,z)=>x<0||z<0||x>=N||z>=N||y<0?1:y>=H?0:W[id(x,y,z)];
+const COL=[0,0x6fbf5a,0x9a6b45,0x8d94a3,0xf2a65a,0xd9577b];
+for(let x=0;x<N;x++)for(let z=0;z<N;z++){
+ const h=4+Math.round(1.6*Math.sin(x/5)+1.4*Math.cos(z/4));
+ for(let y=0;y<h;y++)W[id(x,y,z)]=y==h-1?1:y>h-4?2:3;
+ if((x*7+z*13)%61==0&&x>1&&z>1&&x<N-2&&z<N-2){for(let a=-1;a<2;a++)for(let b=-1;b<2;b++)for(let y=h+2;y<h+4;y++)W[id(x+a,y,z+b)]=5;for(let y=h;y<h+3;y++)W[id(x,y,z)]=4}
+}
+const tex=(base,f)=>{const k=document.createElement('canvas');k.width=k.height=16;const g=k.getContext('2d');
+ for(let x=0;x<16;x++)for(let y=0;y<16;y++){g.fillStyle='#'+new THREE.Color(f&&f(x,y)||base).offsetHSL(0,0,(Math.random()-.5)*.09).getHexString();g.fillRect(x,y,1,1)}
+ const t=new THREE.CanvasTexture(k);t.magFilter=t.minFilter=THREE.NearestFilter;return new THREE.MeshLambertMaterial({map:t})};
+const MAT=[0,tex(0x6fbf5a),tex(0x9a6b45),tex(0x8d94a3,(x,y)=>(x+2*y)%11==0&&0x6d7385),tex(0x7d5534,x=>x%5==0&&0x5c3c25),tex(0x3f8f5c,(x,y)=>(x*3+y*5)%7==0&&0x2b6b45),tex(0xd8a86a,(x,y)=>y%8==7&&0x9c7445)];
+const box=new THREE.BoxGeometry(1,1,1),o=new THREE.Object3D();
+const M=MAT.map((m,t)=>{if(!t)return null;const i=new THREE.InstancedMesh(box,m,N*N*H);i.frustumCulled=false;S.add(i);return i});
+function build(){const n=[0,0,0,0,0,0,0];
+ for(let y=0;y<H;y++)for(let z=0;z<N;z++)for(let x=0;x<N;x++){
+  const t=W[id(x,y,z)];if(!t)continue;
+  if(get(x+1,y,z)&&get(x-1,y,z)&&get(x,y+1,z)&&get(x,y-1,z)&&get(x,y,z+1)&&get(x,y,z-1))continue;
+  o.position.set(x+.5,y+.5,z+.5);o.updateMatrix();M[t].setMatrixAt(n[t]++,o.matrix)}
+ M.forEach((m,t)=>{if(m){m.count=n[t];m.instanceMatrix.needsUpdate=true}})}
+build();
+const tufts=[],blade=new THREE.ConeGeometry(.06,.45,3),green=new THREE.MeshLambertMaterial({color:0x8fd46a});
+for(let x=1;x<N;x+=2)for(let z=1;z<N;z+=3){let y=H-1;while(y&&!W[id(x,y,z)])y--;if(W[id(x,y,z)]!=1)continue;
+ const g=new THREE.Group();for(let k=0;k<4;k++){const b=new THREE.Mesh(blade,green);b.position.set((k%2)*.3-.15,.22,(k>>1)*.3-.15);g.add(b)}
+ g.position.set(x+.5,y+1,z+.5);g.userData.b=[x,y,z];S.add(g);tufts.push(g)}
+
+const head=new THREE.PerspectiveCamera(),eye=new THREE.PerspectiveCamera(85,1,.05,100);
+S.add(head);
+const dot=new THREE.Mesh(new THREE.RingGeometry(.018,.03,20),new THREE.MeshBasicMaterial({color:0xffffff,depthTest:false,fog:false}));
+dot.position.z=-2;dot.renderOrder=9;head.add(dot);
+const pos=new THREE.Vector3(20.5,10,20.5);
+let vr=false,place=false,yaw=0,pitch=0,gyro=null,keys={},down=null;
+
+addEventListener('deviceorientation',e=>{if(e.alpha!==null)gyro=e});
+addEventListener('keydown',e=>keys[e.code]=true);addEventListener('keyup',e=>keys[e.code]=false);
+const Z=new THREE.Vector3(0,0,1),qx=new THREE.Quaternion(-Math.SQRT1_2,0,0,Math.SQRT1_2),q=new THREE.Quaternion(),eu=new THREE.Euler();
+function look(){
+ if(gyro){const r=THREE.MathUtils.degToRad;
+  eu.set(r(gyro.beta),r(gyro.alpha),-r(gyro.gamma),'YXZ');
+  head.quaternion.setFromEuler(eu).multiply(qx).multiply(q.setFromAxisAngle(Z,-r((screen.orientation&&screen.orientation.angle)||window.orientation||0)));
+  head.quaternion.premultiply(q.setFromAxisAngle(head.up,yaw))}
+ else head.quaternion.setFromEuler(eu.set(pitch,yaw,0,'YXZ'))}
+
+const inv={4:0,6:0,2:0,3:0},MODES=['копать','доски','земля','камень','крафт'],BT=[0,6,2,3];
+let pick=false,mode=0,swing=0;
+const hud=document.createElement('canvas');hud.width=512;hud.height=64;const hg=hud.getContext('2d'),ht=new THREE.CanvasTexture(hud);
+const hp=new THREE.Mesh(new THREE.PlaneGeometry(1.2,.15),new THREE.MeshBasicMaterial({map:ht,transparent:true,depthTest:false,fog:false}));hp.position.set(0,-.45,-1.6);hp.renderOrder=9;head.add(hp);
+function show(){hg.clearRect(0,0,512,64);hg.fillStyle='#000a';hg.fillRect(0,0,512,64);hg.fillStyle='#fff';hg.font='22px sans-serif';
+ hg.fillText(`Дерево ${inv[4]}  Доски ${inv[6]}  Земля ${inv[2]}  Камень ${inv[3]}`,12,26);
+ hg.fillText(`${pick?'Есть кирка':'Без кирки'}. Действие: ${MODES[mode]}`,12,54);ht.needsUpdate=true}
+show();
+function craft(){if(!pick&&inv[6]>=5){inv[6]-=5;pick=true}else if(inv[4]){inv[4]--;inv[6]+=4}show()}
+const dir=new THREE.Vector3(),p=new THREE.Vector3();
+function act(m=mode){
+ head.getWorldDirection(dir);
+ if(!pad&&dir.y<-.92){mode=(mode+1)%5;show();return}
+ if(m==4)return craft();
+ swing=1;let prev=null;
+ for(let d=0;d<6;d+=.03){
+  p.copy(head.position).addScaledVector(dir,d);
+  const b=[Math.floor(p.x),Math.floor(p.y),Math.floor(p.z)];
+  if(b[0]<0||b[2]<0||b[0]>=N||b[2]>=N||b[1]<0)return;
+  const t=get(...b);
+  if(t){
+   if(!m){if(t==3&&!pick)return;W[id(...b)]=0;const g=t==1?2:t;if(g in inv)inv[g]++}
+   else{const k=BT[m];if(!prev||!inv[k]||prev[1]>=H||(prev[0]==Math.floor(pos.x)&&prev[2]==Math.floor(pos.z)&&prev[1]>=Math.floor(pos.y)&&prev[1]<=Math.floor(pos.y+1.6)))return;W[id(...prev)]=k;inv[k]--}
+   build();show();return}
+  prev=b}}
+
+const skin=new THREE.MeshLambertMaterial({color:0x5bb8b0}),dark=new THREE.MeshLambertMaterial({color:0x252a38});
+const part=(g,m,w,h,d,x,y,z)=>{const e=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),m);e.position.set(x,y,z);g.add(e)};
+const hands=[-1,1].map(s=>{const g=new THREE.Group();part(g,skin,.07,.07,.22,0,-.04,.1);part(g,dark,.1,.05,.08,0,.01,-.03);part(g,dark,.03,.03,.09,0,.05,-.07);g.position.set(s*.3,-.25,-.8);head.add(g);return g});
+let seen=null,prevBtn=[],pad=null;
+async function track(){try{
+ const base='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
+ const V=await import(base+'/vision_bundle.mjs'),files=await V.FilesetResolver.forVisionTasks(base+'/wasm');
+ const L=await V.HandLandmarker.createFromOptions(files,{baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task'},runningMode:'VIDEO',numHands:2});
+ const v=document.createElement('video');v.muted=v.playsInline=true;v.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:640}});await v.play();
+ setInterval(()=>{if(vr&&v.readyState>1)seen=L.detectForVideo(v,performance.now()).landmarks},66);
+}catch(e){alert('Камера или MediaPipe не запустились: '+e.message)}}
+function gamepad(dt){try{pad=[...(navigator.getGamepads?navigator.getGamepads():[])].find(g=>g)||null}catch(e){pad=null}if(!pad)return;
+ const hit=i=>pad.buttons[i]&&pad.buttons[i].pressed&&!prevBtn[i];
+ if(hit(7))act(0);if(hit(6)&&mode>0&&mode<4)act(mode);else if(hit(6))act(1);if(hit(3))craft();if(hit(5)){mode=mode%3+1;show()}
+ if(hit(0)&&ground)vy=6.5;if(Math.abs(pad.axes[2]||0)>.2)yaw-=pad.axes[2]*2*dt;
+ prevBtn=pad.buttons.map(b=>b.pressed)}
+function animate(now,dt){swing=Math.max(0,swing-dt*4);
+ hands.forEach((g,i)=>{const h=seen&&seen.length?seen.find(l=>(l[0].x<.5?0:1)==i):null;g.visible=!seen||!seen.length||!!h;
+  if(h)g.position.set((h[9].x-.5)*1.1,-(h[9].y-.5)*.8,-.8);g.rotation.x=i?-Math.sin(swing*Math.PI):0});
+ head.getWorldDirection(dir);p.copy(head.position).addScaledVector(dir,2);
+ for(const g of tufts){g.visible=get(...g.userData.b)==1;const near=g.position.distanceTo(p)<1||Math.hypot(g.position.x-pos.x,g.position.z-pos.z)<.8;g.rotation.z=near?Math.sin(now/70)*.25:0}}
+
+const cv=R.domElement;
+cv.onpointerdown=e=>down={t:performance.now(),x:e.clientX,y:e.clientY,m:0};
+cv.onpointermove=e=>{if(!down)return;const dx=e.clientX-down.x,dy=e.clientY-down.y;
+ down.x=e.clientX;down.y=e.clientY;down.m+=Math.abs(dx)+Math.abs(dy);
+ if(!gyro){yaw+=dx*.005;pitch=Math.max(-1.5,Math.min(1.5,pitch+dy*.005))}};
+cv.onpointerup=()=>{if(down&&performance.now()-down.t<300&&down.m<20)act();down=null};
+cv.onpointercancel=()=>down=null;
+
+const solid=(x,y,z)=>get(Math.floor(x),Math.floor(y),Math.floor(z));
+let vy=0,ground=false,last=performance.now();
+function move(dt){
+ head.getWorldDirection(dir);const l=Math.hypot(dir.x,dir.z)||1,fx=dir.x/l,fz=dir.z/l;
+ let f=(keys.KeyW?1:0)-(keys.KeyS?1:0),s=(keys.KeyD?1:0)-(keys.KeyA?1:0);
+ if(down&&performance.now()-down.t>300&&down.m<20)f=1;
+ if(pad){const a=pad.axes;if(Math.abs(a[1])>.2)f=-a[1];if(Math.abs(a[0])>.2)s=a[0]}
+ const sp=3*dt,step=(dx,dz)=>{const x=pos.x+dx,z=pos.z+dz,ax=x+Math.sign(dx)*.25,az=z+Math.sign(dz)*.25;
+  if(!solid(ax,pos.y+.1,az)&&!solid(ax,pos.y+1.5,az)){pos.x=x;pos.z=z}
+  else if(ground&&!solid(ax,pos.y+1.1,az)&&!solid(ax,pos.y+2.5,az)){vy=6}};
+ step((fx*f-fz*s)*sp,0);step(0,(fz*f+fx*s)*sp);
+ vy-=18*dt;let y=pos.y+vy*dt;ground=false;
+ if(vy<0&&solid(pos.x,y,pos.z)){y=Math.floor(y)+1;vy=0;ground=true}
+ if(vy>0&&solid(pos.x,y+1.7,pos.z)){y=pos.y;vy=0}
+ pos.y=y;head.position.set(pos.x,pos.y+1.6,pos.z)}
+
+function frame(now,xr){
+ const dt=Math.min((now-last)/1000,.05);last=now;
+ if(!xr)look();
+ else{const t=xr.transform,a=t.position,r=t.orientation;
+  head.quaternion.set(r.x,r.y,r.z,r.w).premultiply(q.setFromAxisAngle(head.up,yaw));
+  if(last0){const d=new THREE.Vector3(a.x-last0.x,0,a.z-last0.z).applyAxisAngle(head.up,yaw),x=pos.x+d.x,z=pos.z+d.z;
+   if(!solid(x,pos.y+.1,z)&&!solid(x,pos.y+1.5,z)){pos.x=x;pos.z=z}}
+  else y0=a.y;
+  last0={x:a.x,z:a.z};lift=a.y-y0}
+ if(vr){gamepad(dt);move(dt)}else head.position.set(pos.x,pos.y+1.6,pos.z);
+ if(xr)head.position.y+=lift;
+ head.updateMatrixWorld();animate(now,dt);
+ const r=R.getPixelRatio(),w=xr?R.domElement.width/r:innerWidth,h=xr?R.domElement.height/r:innerHeight,half=w/2,ipd=num('ipd')/1000,sh=num('sh');
+ R.setScissorTest(true);
+ for(const s of [-1,1]){
+  eye.position.copy(head.position);eye.quaternion.copy(head.quaternion);eye.translateX(s*ipd/2);
+  eye.aspect=half/h;eye.setViewOffset(half,h,s*sh,0,half,h);
+  const x=s<0?0:half;R.setViewport(x,0,half,h);R.setScissor(x,0,half,h);R.render(S,eye)}
+ if(!xr&&!session)requestAnimationFrame(frame)}
+let session=null,last0=null,y0=0,lift=0;
+$('six').onclick=async()=>{
+ try{
+  session=await navigator.xr.requestSession('immersive-ar');
+  const gl=R.getContext();await gl.makeXRCompatible();
+  const layer=new XRWebGLLayer(session,gl);session.updateRenderState({baseLayer:layer});
+  const space=await session.requestReferenceSpace('local');
+  for(const k of ['ipd','sh']){try{localStorage.setItem(k,num(k))}catch(e){}}
+  vr=true;seen=null;last0=null;$('m').style.display='none';
+  session.addEventListener('select',()=>act());
+  session.addEventListener('end',()=>{session=null;vr=false;$('m').style.display='';R.state.bindXRFramebuffer(null);size();requestAnimationFrame(frame)});
+  const loop=(t,f)=>{if(!session)return;session.requestAnimationFrame(loop);const p=f.getViewerPose(space);if(!p)return;
+   R.state.bindXRFramebuffer(layer.framebuffer);const r=R.getPixelRatio();R.setSize(layer.framebufferWidth/r,layer.framebufferHeight/r,false);
+   frame(t,p)};
+  session.requestAnimationFrame(loop);
+ }catch(e){if(session)session.end();alert('6DoF не запустился: нужен Android с ARCore, Chrome и HTTPS. '+e.message)}};
+const size=()=>R.setSize(innerWidth,innerHeight);addEventListener('resize',size);size();requestAnimationFrame(frame);
+
+$('go').onclick=async()=>{
+ for(const k of ['ipd','sh']){try{localStorage.setItem(k,num(k))}catch(e){}}
+ if(!window.tr){window.tr=1;track()}vr=true;$('m').style.display='none';$('x').style.display='block';
+ try{if(DeviceOrientationEvent.requestPermission)await DeviceOrientationEvent.requestPermission()}catch(e){}
+ try{await document.documentElement.requestFullscreen();await screen.orientation.lock('landscape')}catch(e){}};
+$('x').onclick=()=>{vr=false;keys={};$('m').style.display='';$('x').style.display='none'};
+</script>
+</body>
+</html>
